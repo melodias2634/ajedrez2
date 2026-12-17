@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ajedrez contra un bot</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111827;color:#f9fafb;font-family:system-ui,Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,650px);background:#1f2937;border:1px solid #374151;border-radius:18px;padding:22px;box-shadow:0 18px 55px #0006}
+h1{margin:0 0 6px;font-size:clamp(24px,5vw,34px)}p{color:#cbd5e1;margin:0 0 18px}
+.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px}.field{flex:1;min-width:150px}label{display:block;font-size:13px;color:#cbd5e1;margin-bottom:5px}
+select,button{font:inherit;border:0;border-radius:9px;padding:10px 13px}select{width:100%;background:#374151;color:white}button{background:#2563eb;color:white;font-weight:650;cursor:pointer}button.secondary{background:#4b5563}button:disabled{opacity:.5;cursor:not-allowed}
+#status{background:#111827;border-radius:10px;padding:11px 13px;margin:12px 0;font-weight:600}
+#board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1;border:5px solid #374151;border-radius:5px;overflow:hidden;touch-action:manipulation}
+.square{border:0;border-radius:0;padding:0;display:grid;place-items:center;position:relative;aspect-ratio:1;font-family:"Segoe UI Symbol","DejaVu Sans",serif;font-size:clamp(27px,7vw,54px);line-height:1}
+.light{background:#f0d9b5;color:#171717}.dark{background:#b58863;color:#171717}.selected{box-shadow:inset 0 0 0 5px #facc15}.target:after{content:"";width:23%;height:23%;border-radius:50%;background:#166534aa;position:absolute}.capture:after{content:"";position:absolute;inset:4px;border:5px solid #16653499;border-radius:50%}
+.square:focus-visible{outline:4px solid #facc15;z-index:2}
+.actions{display:flex;gap:9px;margin-top:14px;flex-wrap:wrap}.actions button{flex:1;min-width:100px}
+.note{font-size:12px;color:#9ca3af;margin-top:14px;line-height:1.5}
+@media(max-width:420px){main{padding:13px}.square{font-size:8vw}}
+</style></head>
+<body><main>
+<h1>♟ Ajedrez contra un bot</h1><p>Elige la fuerza del rival y juega con las piezas blancas.</p>
+<div class="controls"><div class="field"><label for="elo">Nivel del bot</label><select id="elo"><option value="100">100 Elo</option><option value="300">300 Elo</option><option value="500">500 Elo</option><option value="1000">1000 Elo</option><option value="1500">1500 Elo</option><option value="2000">2000 Elo</option><option value="2500">2500 Elo</option><option value="2700">2700 Elo</option></select></div><button id="new" class="secondary">Nueva partida</button></div>
+<div id="status" role="status">Tu turno. Juegan las blancas.</div><div id="board" aria-label="Tablero de ajedrez"></div>
+<div class="actions"><button id="undo" class="secondary">Deshacer</button><button id="flip" class="secondary">Girar tablero</button></div>
+<div class="note">Nota: los niveles Elo son aproximados. El bot usa búsqueda y evaluación de posiciones; para los niveles más altos puede tardar un poco más en responder. Necesitas conexión a internet para cargar la biblioteca de ajedrez.</div>
+</main>
+<script>
+(() => {
+if(typeof Chess==="undefined"){document.getElementById("status").textContent="No se pudo cargar el motor de reglas. Comprueba tu conexión a internet.";return;}
+const game=new Chess();
+if(!game.isGameOver){
+ game.isGameOver=()=>game.game_over();
+ game.isCheckmate=()=>game.in_checkmate();
+ game.isDraw=()=>game.in_draw();
+ game.isCheck=()=>game.in_check();
+}
+const board=document.getElementById("board"), status=document.getElementById("status"), elo=document.getElementById("elo");
+const glyph={wp:"♙",wn:"♘",wb:"♗",wr:"♖",wq:"♕",wk:"♔",bp:"♟",bn:"♞",bb:"♝",br:"♜",bq:"♛",bk:"♚"};
+const values={p:100,n:320,b:335,r:500,q:900,k:0};let selected=null,targets=[],flipped=false,busy=false,history=[];
+function pieceAt(sq){return game.get(sq)}
+function render(){
+ board.innerHTML="";
+ const files=flipped?["h","g","f","e","d","c","b","a"]:["a","b","c","d","e","f","g","h"];
+ const ranks=flipped?["1","2","3","4","5","6","7","8"]:["8","7","6","5","4","3","2","1"];
+ for(const r of ranks)for(const f of files){const sq=f+r,p=pieceAt(sq),b=document.createElement("button");b.className="square "+((parseInt(r)+f.charCodeAt(0))%2?"dark":"light");b.setAttribute("aria-label",sq+(p?" "+p.color+" "+p.type:""));
+ if(selected===sq)b.classList.add("selected");if(targets.includes(sq))b.classList.add(p?"capture":"target");
+ b.textContent=p?glyph[p.color+p.type]:"";b.disabled=busy||game.isGameOver()||game.turn()!=="w";b.onclick=()=>clickSquare(sq);board.appendChild(b);}
+ updateStatus();
+}
+function updateStatus(){
+ if(game.isCheckmate())status.textContent="¡Jaque mate! "+(game.turn()==="w"?"Gana el bot.":"¡Has ganado!");
+ else if(game.isDraw())status.textContent="Empate. ¡Buena partida!";
+ else if(busy)status.textContent="El bot está pensando…";
+ else status.textContent=(game.turn()==="w"?"Tu turno (blancas).":"Turno del bot (negras).")+(game.isCheck()?" ¡Jaque!":"");
+ document.getElementById("undo").disabled=history.length===0||busy;
+}
+function clickSquare(sq){
+ if(busy||game.isGameOver())return;
+ const p=pieceAt(sq);
+ if(selected&&targets.includes(sq)){
+  const moves=game.moves({square:selected,verbose:true}).filter(m=>m.to===sq);
+  let move=moves.find(m=>m.promotion==="q")||moves[0];
+  if(move){history.push(game.fen());game.move({from:selected,to:sq,promotion:"q"});selected=null;targets=[];render();if(!game.isGameOver())setTimeout(botMove,80);return;}
+ }
+ if(p&&p.color==="w"){selected=sq;targets=game.moves({square:sq,verbose:true}).map(m=>m.to);}
+ else{selected=null;targets=[];}render();
+}
+function evaluate(){
+ const b=game.board();let score=0;
+ for(let r=0;r<8;r++)for(let c=0;c<8;c++){const p=b[r][c];if(!p)continue;let v=values[p.type];
+ const center=3.5-(Math.abs(3.5-c)+Math.abs(3.5-r))/2;
+ if(p.type==="p")v+=((p.color==="w"?6-r:r-1)*7)+center*5;
+ if("nb".includes(p.type))v+=center*11;
+ if(p.type==="k"&&game.moves().length<25)v-=center*8;
+ score+=(p.color==="w"?v:-v);
+ }
+ return score;
+}
+function minimax(depth,alpha,beta){
+ if(depth===0||game.isGameOver())return (game.isCheckmate()?(game.turn()==="w"?-100000:100000):evaluate())*(game.turn()==="w"?1:-1);
+ const moves=game.moves({verbose:true});if(!moves.length)return 0;
+ let best=-Infinity;
+ for(const m of moves){game.move(m);const val=-minimax(depth-1,-beta,-alpha);game.undo();if(val>best)best=val;if(val>alpha)alpha=val;if(alpha>=beta)break;}
+ return best;
+}
+function botMove(){
+ if(game.isGameOver())return;
+ busy=true;render();
+ setTimeout(()=>{
+ const rating=Number(elo.value),depth=rating<=300?1:rating<=1000?2:rating<=2000?3:4;
+ const moves=game.moves({verbose:true});let chosen;
+ if(rating<=500){chosen=moves[Math.floor(Math.random()*moves.length)];}
+ else{
+  const scored=moves.map(m=>{game.move(m);const score=-minimax(depth-1,-Infinity,Infinity);game.undo();return {m,score};});
+  scored.sort((a,b)=>b.score-a.score);
+  const randomness=rating<=1000?Math.min(5,scored.length):rating<=1500?Math.min(3,scored.length):rating<=2000?Math.min(2,scored.length):1;
+  const pool=scored.slice(0,randomness);chosen=pool[Math.floor(Math.random()*pool.length)].m;
+ }
+ if(chosen){game.move(chosen);}busy=false;selected=null;targets=[];render();
+ },30);
+}
+document.getElementById("new").onclick=()=>{game.reset();history=[];selected=null;targets=[];busy=false;render();};
+document.getElementById("undo").onclick=()=>{if(busy||!history.length)return;game.undo();if(game.turn()==="b"&&history.length)game.undo();history=[];selected=null;targets=[];render();};
+document.getElementById("flip").onclick=()=>{flipped=!flipped;render();};
+render();
+})();
+</script></body></html>
